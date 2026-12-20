@@ -137,3 +137,11 @@ void ui_icone_tasse(float x, float y) {
         DrawLineEx((Vector2){vx + 4, y - 6}, (Vector2){vx, y - 14}, 2.5f, COULEUR_DISCRET);
     }
 }
+
+void ui_icone_calendrier(Vector2 centre, Color couleur, Color fond) {
+    ui_rectangle_arrondi((Rectangle){centre.x - 12, centre.y - 11, 24, 22}, 5, couleur);
+    DrawLineEx((Vector2){centre.x - 6, centre.y - 15}, (Vector2){centre.x - 6, centre.y - 8}, 2.5f, couleur);
+    DrawLineEx((Vector2){centre.x + 6, centre.y - 15}, (Vector2){centre.x + 6, centre.y - 8}, 2.5f, couleur);
+    ui_rectangle_arrondi((Rectangle){centre.x - 9, centre.y - 4, 18, 12}, 2, fond);
+    DrawCircleV((Vector2){centre.x, centre.y + 2}, 3, couleur);
+}
