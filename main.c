@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "calendrier.h"
 #include "raylib.h"
 #include "taches.h"
 #include "ui.h"
@@ -30,17 +31,23 @@
 
 /* Mise en page (coordonnees fixes de la fenetre) */
 static const Rectangle ZONE_PROGRESSION = {MARGE, 112, LARGEUR_CONTENU, 68};
-static const Rectangle ZONE_CHAMP       = {MARGE, 196, LARGEUR_CONTENU - 62, 50};
-static const Rectangle ZONE_BOUTON      = {LARGEUR_FENETRE - MARGE - 50, 196, 50, 50};
-static const Rectangle ZONE_LISTE       = {MARGE, 318, LARGEUR_CONTENU, 332};
+static const Rectangle ZONE_CALENDRIER  = {MARGE, 112, LARGEUR_CONTENU, 316};
+static const Rectangle ZONE_BOUTON_VUE  = {LARGEUR_FENETRE - MARGE - 58 - 64, 46, 48, 48};
 static const Rectangle ZONE_EFFACER     = {LARGEUR_FENETRE - MARGE - 170, 668, 170, 34};
 
 static const char *NOMS_FILTRES[] = {"Toutes", "À faire", "Terminées"};
 
 /* ---------- Etat de l'application ---------- */
 
+typedef enum {
+    VUE_LISTE,
+    VUE_CALENDRIER
+} Vue;
+
 typedef struct {
     ListeTaches liste;
+    Calendrier calendrier;
+    Vue vue;
     char saisie[MAX_SAISIE + 1];
     int longueur_saisie;
     Filtre filtre;
@@ -59,9 +66,42 @@ static Rectangle zone_onglet(int index) {
     return (Rectangle){MARGE + (float) index * (largeur + 8), 264, largeur, 36};
 }
 
-static Rectangle zone_tache(int rang, float defilement) {
-    return (Rectangle){ZONE_LISTE.x, ZONE_LISTE.y + (float) rang * PAS_CARTE - defilement,
-                       ZONE_LISTE.width, HAUTEUR_CARTE};
+/* Les zones du champ, du bouton + et de la liste changent de place selon la vue. */
+static Rectangle zone_champ(Vue vue) {
+    return (Rectangle){MARGE, vue == VUE_CALENDRIER ? 440.0f : 196.0f, LARGEUR_CONTENU - 62, 50};
+}
+
+static Rectangle zone_bouton(Vue vue) {
+    return (Rectangle){LARGEUR_FENETRE - MARGE - 50, vue == VUE_CALENDRIER ? 440.0f : 196.0f, 50, 50};
+}
+
+static Rectangle zone_liste(Vue vue) {
+    if (vue == VUE_CALENDRIER) {
+        return (Rectangle){MARGE, 506, LARGEUR_CONTENU, 144};
+    }
+    return (Rectangle){MARGE, 318, LARGEUR_CONTENU, 332};
+}
+
+static Rectangle zone_tache(Rectangle liste, int rang, float defilement) {
+    return (Rectangle){liste.x, liste.y + (float) rang * PAS_CARTE - defilement, liste.width, HAUTEUR_CARTE};
+}
+
+/* Vue liste : le filtre choisi. Vue calendrier : les taches du jour selectionne. */
+static bool tache_affichee(const Application *app, const Tache *tache) {
+    if (app->vue == VUE_CALENDRIER) {
+        return tache->echeance == app->calendrier.selection;
+    }
+    return tache_est_visible(tache, app->filtre);
+}
+
+static int compter_affichees(const Application *app) {
+    int total = 0;
+    for (int i = 0; i < app->liste.nombre; i++) {
+        if (tache_affichee(app, &app->liste.elements[i])) {
+            total++;
+        }
+    }
+    return total;
 }
 
 static Rectangle zone_croix(Rectangle carte) {
@@ -130,14 +170,15 @@ static bool gerer_ajout(Application *app) {
     gerer_retour_arriere(app);
 
     bool valider = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-    if (ui_survol(ZONE_BOUTON)) {
+    if (ui_survol(zone_bouton(app->vue))) {
         app->curseur_main = true;
         valider = valider || IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     }
     if (!valider || saisie_vide(app->saisie)) {
         return false;
     }
-    if (!liste_ajouter(&app->liste, app->saisie, false)) {
+    int echeance = app->vue == VUE_CALENDRIER ? app->calendrier.selection : 0;
+    if (!liste_ajouter(&app->liste, app->saisie, false, echeance)) {
         return false;
     }
     app->saisie[0] = '\0';
@@ -162,10 +203,11 @@ static void gerer_filtres(Application *app) {
 }
 
 static void gerer_defilement(Application *app) {
-    float contenu = (float) liste_compter_visibles(&app->liste, app->filtre) * PAS_CARTE;
-    float maximum = fmaxf(0.0f, contenu - ZONE_LISTE.height);
+    Rectangle liste = zone_liste(app->vue);
+    float contenu = (float) compter_affichees(app) * PAS_CARTE;
+    float maximum = fmaxf(0.0f, contenu - liste.height);
 
-    if (ui_survol(ZONE_LISTE)) {
+    if (ui_survol(liste)) {
         app->defilement_cible -= GetMouseWheelMove() * VITESSE_DEFILEMENT;
     }
     app->defilement_cible = fminf(fmaxf(app->defilement_cible, 0.0f), maximum);
@@ -174,15 +216,16 @@ static void gerer_defilement(Application *app) {
 
 /* Retourne vrai si une tache a ete terminee, rouverte ou supprimee. */
 static bool gerer_clics_taches(Application *app) {
-    if (!ui_survol(ZONE_LISTE)) {
+    Rectangle liste = zone_liste(app->vue);
+    if (!ui_survol(liste)) {
         return false;
     }
     int rang = 0;
     for (int i = 0; i < app->liste.nombre; i++) {
-        if (!tache_est_visible(&app->liste.elements[i], app->filtre)) {
+        if (!tache_affichee(app, &app->liste.elements[i])) {
             continue;
         }
-        Rectangle carte = zone_tache(rang++, app->defilement);
+        Rectangle carte = zone_tache(liste, rang++, app->defilement);
         if (!ui_survol(carte)) {
             continue;
         }
@@ -212,11 +255,45 @@ static bool gerer_effacement_terminees(Application *app) {
     return true;
 }
 
+/* Bouton de l'en-tete : bascule entre la liste et le calendrier. */
+static void gerer_vue(Application *app) {
+    if (!ui_survol(ZONE_BOUTON_VUE)) {
+        return;
+    }
+    app->curseur_main = true;
+    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        return;
+    }
+    if (app->vue == VUE_LISTE) {
+        app->vue = VUE_CALENDRIER;
+        calendrier_initialiser(&app->calendrier); /* on arrive toujours sur aujourd'hui */
+    } else {
+        app->vue = VUE_LISTE;
+    }
+    app->defilement = 0.0f;
+    app->defilement_cible = 0.0f;
+}
+
+static void gerer_calendrier(Application *app) {
+    int avant = app->calendrier.selection;
+    calendrier_gerer(&app->calendrier, ZONE_CALENDRIER, &app->curseur_main);
+    if (app->calendrier.selection != avant) {
+        app->defilement = 0.0f;
+        app->defilement_cible = 0.0f;
+    }
+}
+
 static void mettre_a_jour(Application *app) {
     app->curseur_main = false;
+    app->calendrier.aujourdhui = date_aujourdhui(); /* reste juste meme apres minuit */
 
+    gerer_vue(app);
+    if (app->vue == VUE_CALENDRIER) {
+        gerer_calendrier(app);
+    } else {
+        gerer_filtres(app);
+    }
     bool modifie = gerer_ajout(app);
-    gerer_filtres(app);
     gerer_defilement(app);
     modifie = gerer_clics_taches(app) || modifie;
     modifie = gerer_effacement_terminees(app) || modifie;
@@ -236,10 +313,18 @@ static void mettre_a_jour(Application *app) {
 
 /* ---------- Dessin ---------- */
 
-static void dessiner_entete(void) {
+static void dessiner_entete(const Application *app) {
+    char date[40];
+    date_formater_long(app->calendrier.aujourdhui, date, sizeof(date));
     ui_texte("Ma To-Do List", MARGE, 34, 38, COULEUR_TEXTE);
-    ui_texte("Une chose à la fois.", MARGE, 80, 18, COULEUR_DISCRET);
+    ui_texte(date, MARGE, 80, 18, COULEUR_DISCRET);
     ui_icone_tasse(LARGEUR_FENETRE - MARGE - 58, 44);
+
+    bool actif = app->vue == VUE_CALENDRIER;
+    Color fond = actif ? COULEUR_ACCENT : (ui_survol(ZONE_BOUTON_VUE) ? COULEUR_SURVOL : COULEUR_CARTE);
+    ui_carte(ZONE_BOUTON_VUE, 16, fond);
+    ui_icone_calendrier((Vector2){ZONE_BOUTON_VUE.x + 24, ZONE_BOUTON_VUE.y + 24}, actif ? WHITE : COULEUR_ACCENT,
+                        fond);
 }
 
 static void dessiner_progression(const Application *app) {
@@ -267,26 +352,53 @@ static void dessiner_progression(const Application *app) {
 }
 
 static void dessiner_saisie(const Application *app) {
-    ui_carte(ZONE_CHAMP, 16, COULEUR_CARTE);
+    Rectangle champ = zone_champ(app->vue);
+    Rectangle bouton = zone_bouton(app->vue);
+    ui_carte(champ, 16, COULEUR_CARTE);
 
-    float x = ZONE_CHAMP.x + 18;
-    float y = ZONE_CHAMP.y + 14;
+    float x = champ.x + 18;
+    float y = champ.y + 14;
     float fin = x;
     if (app->longueur_saisie == 0) {
-        ui_texte("Ajouter une tâche...", x, y, 20, COULEUR_DISCRET);
+        char invite[64] = "Ajouter une tâche...";
+        if (app->vue == VUE_CALENDRIER) {
+            char date[24];
+            date_formater(app->calendrier.selection, app->calendrier.aujourdhui, date, sizeof(date));
+            snprintf(invite, sizeof(invite), "Ajouter une tâche (%s)...", date);
+        }
+        ui_texte_ajuste(invite, x, y, 20, champ.width - 40, COULEUR_DISCRET);
     } else {
-        fin = ui_texte_fin(app->saisie, x, y, 20, ZONE_CHAMP.width - 40, COULEUR_TEXTE);
+        fin = ui_texte_fin(app->saisie, x, y, 20, champ.width - 40, COULEUR_TEXTE);
     }
 
     bool curseur_visible = ((int) (GetTime() * 2.0)) % 2 == 0;
     if (curseur_visible) {
-        DrawRectangle((int) fin + 2, (int) ZONE_CHAMP.y + 13, 2, 24, COULEUR_ACCENT);
+        DrawRectangle((int) fin + 2, (int) champ.y + 13, 2, 24, COULEUR_ACCENT);
     }
 
-    Rectangle ombre = {ZONE_BOUTON.x, ZONE_BOUTON.y + 3, ZONE_BOUTON.width, ZONE_BOUTON.height};
+    Rectangle ombre = {bouton.x, bouton.y + 3, bouton.width, bouton.height};
     ui_rectangle_arrondi(ombre, 16, COULEUR_OMBRE);
-    ui_rectangle_arrondi(ZONE_BOUTON, 16, ui_survol(ZONE_BOUTON) ? COULEUR_ACCENT_H : COULEUR_ACCENT);
-    ui_icone_plus((Vector2){ZONE_BOUTON.x + 25, ZONE_BOUTON.y + 25});
+    ui_rectangle_arrondi(bouton, 16, ui_survol(bouton) ? COULEUR_ACCENT_H : COULEUR_ACCENT);
+    ui_icone_plus((Vector2){bouton.x + 25, bouton.y + 25});
+}
+
+static void dessiner_calendrier(const Application *app) {
+    /* Pastille sous chaque jour qui a au moins une tache */
+    int etats[32] = {JOUR_VIDE};
+    int base = app->calendrier.annee * 10000 + app->calendrier.mois * 100;
+    for (int i = 0; i < app->liste.nombre; i++) {
+        const Tache *tache = &app->liste.elements[i];
+        int jour = tache->echeance - base;
+        if (jour < 1 || jour > 31) {
+            continue;
+        }
+        if (!tache->terminee) {
+            etats[jour] = JOUR_A_FAIRE;
+        } else if (etats[jour] == JOUR_VIDE) {
+            etats[jour] = JOUR_TERMINE;
+        }
+    }
+    calendrier_dessiner(&app->calendrier, ZONE_CALENDRIER, etats);
 }
 
 static void dessiner_filtres(const Application *app) {
@@ -302,7 +414,7 @@ static void dessiner_filtres(const Application *app) {
     }
 }
 
-static void dessiner_tache(const Tache *tache, Rectangle carte, bool survolee) {
+static void dessiner_tache(const Tache *tache, Rectangle carte, bool survolee, bool afficher_date, int aujourdhui) {
     ui_carte(carte, 16, survolee ? COULEUR_SURVOL : COULEUR_CARTE);
 
     Vector2 pastille = {carte.x + 32, carte.y + carte.height / 2};
@@ -314,14 +426,21 @@ static void dessiner_tache(const Tache *tache, Rectangle carte, bool survolee) {
         DrawCircleV(pastille, 11, survolee ? COULEUR_SURVOL : COULEUR_CARTE);
     }
 
+    bool avec_date = afficher_date && tache->echeance != 0;
     float x = carte.x + 58;
-    float y = carte.y + 17;
+    float y = carte.y + (avec_date ? 10 : 17);
     float largeur_max = carte.width - 58 - 56;
     ui_texte_ajuste(tache->titre, x, y, 20, largeur_max, tache->terminee ? COULEUR_DISCRET : COULEUR_TEXTE);
 
     if (tache->terminee) {
         float largeur = fminf(ui_largeur_texte(tache->titre, 20), largeur_max);
         DrawLineEx((Vector2){x, y + 11}, (Vector2){x + largeur, y + 11}, 1.8f, COULEUR_DISCRET);
+    }
+    if (avec_date) {
+        char date[24];
+        date_formater(tache->echeance, aujourdhui, date, sizeof(date));
+        bool en_retard = !tache->terminee && tache->echeance < aujourdhui;
+        ui_texte(date, x, carte.y + 34, 14, en_retard ? COULEUR_ROSE : COULEUR_DISCRET);
     }
     if (survolee) {
         Rectangle croix = zone_croix(carte);
@@ -330,31 +449,44 @@ static void dessiner_tache(const Tache *tache, Rectangle carte, bool survolee) {
     }
 }
 
-static void dessiner_liste_vide(Filtre filtre) {
-    const char *titre = filtre == FILTRE_TERMINEES ? "Rien de terminé pour l'instant" : "Rien à faire pour l'instant";
-    const char *sous_titre = filtre == FILTRE_TERMINEES ? "Courage, ça arrive !" : "Profite, ou ajoute une tâche";
-    ui_texte(titre, (LARGEUR_FENETRE - ui_largeur_texte(titre, 20)) / 2, ZONE_LISTE.y + 100, 20, COULEUR_TEXTE);
-    ui_texte(sous_titre, (LARGEUR_FENETRE - ui_largeur_texte(sous_titre, 16)) / 2, ZONE_LISTE.y + 130, 16,
+static void dessiner_liste_vide(const Application *app, Rectangle liste) {
+    const char *titre;
+    const char *sous_titre;
+    float decalage = 100.0f;
+    if (app->vue == VUE_CALENDRIER) {
+        titre = "Rien de prévu ce jour-là";
+        sous_titre = "Ajoute une tâche ci-dessus";
+        decalage = 30.0f;
+    } else if (app->filtre == FILTRE_TERMINEES) {
+        titre = "Rien de terminé pour l'instant";
+        sous_titre = "Courage, ça arrive !";
+    } else {
+        titre = "Rien à faire pour l'instant";
+        sous_titre = "Profite, ou ajoute une tâche";
+    }
+    ui_texte(titre, (LARGEUR_FENETRE - ui_largeur_texte(titre, 20)) / 2, liste.y + decalage, 20, COULEUR_TEXTE);
+    ui_texte(sous_titre, (LARGEUR_FENETRE - ui_largeur_texte(sous_titre, 16)) / 2, liste.y + decalage + 30, 16,
              COULEUR_DISCRET);
 }
 
 static void dessiner_liste(const Application *app) {
-    BeginScissorMode((int) ZONE_LISTE.x - 6, (int) ZONE_LISTE.y - 2, (int) ZONE_LISTE.width + 12,
-                     (int) ZONE_LISTE.height + 4);
+    Rectangle liste = zone_liste(app->vue);
+    BeginScissorMode((int) liste.x - 6, (int) liste.y - 2, (int) liste.width + 12, (int) liste.height + 4);
     int rang = 0;
     for (int i = 0; i < app->liste.nombre; i++) {
         const Tache *tache = &app->liste.elements[i];
-        if (!tache_est_visible(tache, app->filtre)) {
+        if (!tache_affichee(app, tache)) {
             continue;
         }
-        Rectangle carte = zone_tache(rang++, app->defilement);
-        bool hors_ecran = carte.y + carte.height < ZONE_LISTE.y - 10 || carte.y > ZONE_LISTE.y + ZONE_LISTE.height;
+        Rectangle carte = zone_tache(liste, rang++, app->defilement);
+        bool hors_ecran = carte.y + carte.height < liste.y - 10 || carte.y > liste.y + liste.height;
         if (!hors_ecran) {
-            dessiner_tache(tache, carte, ui_survol(ZONE_LISTE) && ui_survol(carte));
+            dessiner_tache(tache, carte, ui_survol(liste) && ui_survol(carte), app->vue == VUE_LISTE,
+                           app->calendrier.aujourdhui);
         }
     }
     if (rang == 0) {
-        dessiner_liste_vide(app->filtre);
+        dessiner_liste_vide(app, liste);
     }
     EndScissorMode();
 }
@@ -381,10 +513,16 @@ static void dessiner_pied(const Application *app) {
 
 static void dessiner(const Application *app) {
     ClearBackground(COULEUR_FOND);
-    dessiner_entete();
-    dessiner_progression(app);
+    dessiner_entete(app);
+    if (app->vue == VUE_CALENDRIER) {
+        dessiner_calendrier(app);
+    } else {
+        dessiner_progression(app);
+    }
     dessiner_saisie(app);
-    dessiner_filtres(app);
+    if (app->vue == VUE_LISTE) {
+        dessiner_filtres(app);
+    }
     dessiner_liste(app);
     dessiner_pied(app);
 }
@@ -398,6 +536,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
     liste_charger(&app.liste, FICHIER_TACHES);
+    calendrier_initialiser(&app.calendrier);
 
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(LARGEUR_FENETRE, HAUTEUR_FENETRE, "Ma To-Do List");
