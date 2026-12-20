@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -Wpedantic -Wshadow -std=c11
-SOURCES = src/main.c src/taches.c src/ui.c
-HEADERS = src/taches.h src/ui.h
+SOURCES = main.c taches.c ui.c calendrier.c
+HEADERS = taches.h ui.h calendrier.h
 
 ifeq ($(OS),Windows_NT)
     LIBS = -lraylib -lopengl32 -lgdi32 -lwinmm
