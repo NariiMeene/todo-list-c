@@ -36,5 +36,6 @@ void ui_icone_coche(Vector2 centre);
 void ui_icone_plus(Vector2 centre);
 void ui_icone_croix(Vector2 centre, Color couleur);
 void ui_icone_tasse(float x, float y);
+void ui_icone_calendrier(Vector2 centre, Color couleur, Color fond);
 
 #endif
